@@ -5,10 +5,22 @@ exports.borrowBook = async (req, res) => {
   try {
     const { user_id, book_id } = req.body;
 
-    // Check if book exists and available
+    // Check if book exists
     const book = await Book.findByPk(book_id);
-    if (!book || book.isBorrowed) {
-      return res.status(400).json({ error: 'Book unavailable' });
+    if (!book) {
+      return res.status(404).json({ error: 'Book not found' });
+    }
+
+    // specific check for copies
+    const activeBorrowingsCount = await Borrowing.count({
+      where: {
+        book_id: book.id,
+        return_date: null
+      }
+    });
+
+    if (activeBorrowingsCount >= book.copies) {
+      return res.status(400).json({ error: 'Book unavailable (all copies borrowed)' });
     }
 
     // Set due date (14 days from today clearly)
@@ -16,8 +28,10 @@ exports.borrowBook = async (req, res) => {
     const due_date = new Date();
     due_date.setDate(borrowDate.getDate() + 14);
 
-    // Mark book as borrowed
-    await book.update({ isBorrowed: true });
+    // Update isBorrowed flag only if we reached the limit (semantic change: isBorrowed = out of stock)
+    if (activeBorrowingsCount + 1 >= book.copies) {
+      await book.update({ isBorrowed: true });
+    }
 
     // Create borrowing record
     const borrowing = await Borrowing.create({
@@ -72,24 +86,23 @@ exports.returnBook = async (req, res) => {
 };
 
 exports.getOverdueBooks = async (req, res) => {
-    try {
-      const today = new Date();
-  
-      // Find overdue books where return_date is still NULL & due_date is past today
-      const overdueBooks = await Borrowing.findAll({
-        where: {
-          return_date: null,
-          due_date: { [Op.lt]: today }  // Op.lt means "less than" today
-        },
-        include: [
-          { model: Book, attributes: ['title', 'authors', 'isbn'] },
-          { model: User, attributes: ['name', 'email'] }
-        ]
-      });
-  
-      res.status(200).json({ overdueBooks });
-    } catch (error) {
-      res.status(500).json({ error: error.message });
-    }
-  };
-  
+  try {
+    const today = new Date();
+
+    // Find overdue books where return_date is still NULL & due_date is past today
+    const overdueBooks = await Borrowing.findAll({
+      where: {
+        return_date: null,
+        due_date: { [Op.lt]: today }  // Op.lt means "less than" today
+      },
+      include: [
+        { model: Book, attributes: ['title', 'authors', 'isbn'] },
+        { model: User, attributes: ['name', 'email'] }
+      ]
+    });
+
+    res.status(200).json({ overdueBooks });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
